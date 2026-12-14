@@ -1,0 +1,84 @@
+# .github/workflows/andamio-commitments-issue.yml
+#
+# Opens a monthly issue to run the Andamio commitments collection and
+# submit the report to IntersectMBO/Open-Source-Office.
+#
+# Runs on the 20th of each month (14:37 UTC = 8:37 AM US Central in winter).
+# Can also be run by hand from the Actions tab (workflow_dispatch).
+
+name: Andamio commitments – monthly issue
+
+on:
+  schedule:
+    - cron: "37 14 20 * *"
+  workflow_dispatch:
+    inputs:
+      period:
+        description: "Report date (YYYY-MM-DD). Leave blank for today."
+        required: false
+        default: ""
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  open-issue:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      LABEL: andamio-commitments
+      ASSIGNEE: ranchhand87
+    steps:
+      - name: Work out the report date
+        id: period
+        run: |
+          P="${{ github.event.inputs.period }}"
+          if [ -z "$P" ]; then P="$(date -u +%Y-%m-%d)"; fi
+          echo "period=$P" >> "$GITHUB_OUTPUT"
+          echo "month=${P:0:7}" >> "$GITHUB_OUTPUT"
+          echo "month_name=$(date -u -d "$P" '+%B %Y')" >> "$GITHUB_OUTPUT"
+
+      - name: Make sure the label exists
+        run: |
+          gh label create "$LABEL" --color 5319E7 \
+            --description "Monthly Andamio commitments report" 2>/dev/null || true
+
+      - name: Skip if this month's issue already exists
+        id: check
+        run: |
+          TITLE="Andamio commitments report – ${{ steps.period.outputs.period }}"
+          MONTH="${{ steps.period.outputs.month }}"
+          FOUND=$(gh issue list --label "$LABEL" --state all --limit 100 --json title \
+                    --jq "[.[] | select(.title | contains(\"– $MONTH\"))] | length")
+          echo "title=$TITLE" >> "$GITHUB_OUTPUT"
+          echo "found=$FOUND" >> "$GITHUB_OUTPUT"
+
+      - name: Open the issue
+        if: steps.check.outputs.found == '0'
+        run: |
+          P="${{ steps.period.outputs.period }}"
+          cat > body.md <<EOF
+          Time to collect the Andamio commitments for **${{ steps.period.outputs.month_name }}** and submit the report.
+
+          ### Checklist
+          - [ ] Collect the commitments data
+          - [ ] Prepare the report → \`${P}.md\`
+          - [ ] Add it to \`Andamio Commitments 2026-2027/\` and open a PR to [IntersectMBO/Open-Source-Office](https://github.com/IntersectMBO/Open-Source-Office)
+          - [ ] Link the PR here and close this issue
+
+          **PR link:** _paste here_
+
+          _Opened automatically by \`${{ github.workflow }}\`._
+          EOF
+
+          gh issue create \
+            --title "${{ steps.check.outputs.title }}" \
+            --label "$LABEL" \
+            --assignee "$ASSIGNEE" \
+            --body-file body.md
+
+      - name: Already exists
+        if: steps.check.outputs.found != '0'
+        run: echo "Issue '${{ steps.check.outputs.title }}' already exists – nothing to do."
